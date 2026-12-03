@@ -1,0 +1,14 @@
+{
+  "name": "openmanga-model-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun --watch src/index.ts",
+    "test": "bun test tests"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0"
+  }
+}

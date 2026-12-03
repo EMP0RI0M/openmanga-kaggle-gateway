@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .env
 *.log
+gateway/data/
+gateway/node_modules/
+gateway/.env

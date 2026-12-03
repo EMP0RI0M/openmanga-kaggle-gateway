@@ -1,29 +1,35 @@
-# OpenManga Kaggle GPU Gateway
+# OpenManga Model Gateway & Kaggle GPU Worker
 
-Ephemeral dual-T4 Kaggle worker notebook and OpenAI-compatible image gateway for [OpenManga](https://github.com/pr0h0/OpenManga).
+Self-hosted Model Gateway (`gateway/`) and dual-T4 Kaggle worker notebook (`qwen21_openmanga_kaggle.ipynb`) built for [OpenManga](https://github.com/pr0h0/OpenManga).
 
-## Contents
+## Architecture
 
-* `qwen21_openmanga_kaggle.ipynb` — Kaggle notebook running **Qwen-Image 2.1 Turbo** (`diffusers` `QwenImage21Pipeline` + `unsloth/Qwen-Image-2.1-Turbo-GGUF` `Q4_K_M` + 4-bit `Qwen3-VL-8B-Instruct`) across two independent T4 GPUs with:
-  * **Step 1:** Environment check, package installation, and model downloads (~22 GB).
-  * **Step 2:** Per-GPU pipeline loading (`WORKERS`) + 512×512 smoke test.
-  * **Step 3 (optional):** Gradio UI + Cloudflare tunnel for interactive testing.
-  * **Step 4:** FastAPI OpenManga Image API Gateway (`/health`, `/v1/models`, `/v1/images/generations`, `/v1/images/edits` with up to 4 multi-reference images) exposed over a dedicated `trycloudflare.com` tunnel.
+* **`gateway/` (Bun + TypeScript + `bun:sqlite`):**
+  * **Text Inference (`/v1/chat/completions`):** Routes to local Strata (GGUF/OpenAI-compatible) with automatic JSON fence stripping and optional fallback LLM routing.
+  * **Image Generation & Multi-Ref Edits (`/v1/images/generations`, `/v1/images/edits`, `/v1/models`):** Persistent SQLite job queue (`image_jobs`), staged reference asset store (`data/assets/`), retry/failover across workers, and generation latency logs (`generation_logs`).
+  * **Isolated TTS (`/v1/audio/speech`, `/tts/health`, `/tts/voices`):** Routes strictly to local Kokoro-82M (isolated from GPU image workers) with SHA-256 WAV caching (`tts_cache`).
+  * **GPU Worker Management (`/workers/*`):** Supports both outbound **pull workers** (`GET /workers/next-job` + `/workers/jobs/:id/complete`) and registered **proxy workers**, plus server-side Kaggle API integration (`/admin/kaggle/kernels` via `~/.kaggle/access_token` or `KAGGLE_API_TOKEN`, never exposed to clients).
+* **`qwen21_openmanga_kaggle.ipynb` (Kaggle Dual-T4 Notebook):**
+  * Runs `Qwen-Image 2.1 Turbo` (`diffusers` `QwenImage21Pipeline` + `Q4_K_M` GGUF + 4-bit `Qwen3-VL-8B-Instruct`) across two independent T4 GPUs.
+  * **Step 4** automatically selects **Pull Mode** (if `GATEWAY_URL` + `GATEWAY_WORKER_TOKEN` are set in Kaggle Secrets) or **Standalone Tunnel Mode** (`trycloudflare.com` with `OPENMANGA_API_TOKEN`).
 
-## Kaggle Setup
+## Running the Model Gateway
 
-1. Import `qwen21_openmanga_kaggle.ipynb` into Kaggle (**File → Import Notebook → GitHub**).
-2. Set **Accelerator: GPU T4 x2** and **Internet: On**.
-3. In **Add-ons → Secrets**, create `OPENMANGA_API_TOKEN` with a freshly generated secret token and enable notebook access.
-4. Run **Step 1 → Step 2 → Step 4** (and optionally **Step 3**).
+```bash
+cd gateway
+cp .env.example .env   # set GATEWAY_API_KEY, GATEWAY_WORKER_TOKEN, STRATA_BASE_URL, KOKORO_URL
+bun test tests         # run unit & integration tests
+bun --env-file=.env run src/index.ts
+```
 
 ## Connecting OpenManga
 
-In OpenManga (**Account → AI providers → OpenAI-compatible (custom URL)**):
-* **Base URL:** `https://<printed-subdomain>.trycloudflare.com/v1`
-* **API Key:** your `OPENMANGA_API_TOKEN`
+In OpenManga (`AI_ALLOW_PRIVATE_BASE_URLS=true`), under **Account → AI providers → OpenAI-compatible (custom URL)**:
+* **Base URL:** `http://127.0.0.1:8787/v1` (or your gateway's private address)
+* **API Key:** `GATEWAY_API_KEY` from `gateway/.env`
 * **Image Model:** `qwen-image-2.1-turbo`
+* **Text Model:** your configured Strata model (e.g. `qwen3-next`)
 
 ## License Notice
 
-This gateway code and notebook wrapper are provided for self-hosted experimentation. Model weights downloaded at runtime (`Qwen/Qwen-Image-2.1-Turbo`, `Qwen/Qwen3-VL-8B-Instruct`) remain subject to their respective upstream licenses (**Qwen Research License — non-commercial** for `Qwen-Image-2.1-Turbo`).
+Gateway and notebook code are open-source; downloaded runtime weights (`Qwen/Qwen-Image-2.1-Turbo`, `Qwen/Qwen3-VL-8B-Instruct`) remain governed by their upstream licenses (**Qwen Research License — non-commercial**). Use Apache-2.0 / commercial-friendly checkpoints (e.g., FLUX.2 Klein 4B, SDXL) for commercial YouTube production.
